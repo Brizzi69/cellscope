@@ -26,16 +26,25 @@
       <svg id="chart-svg" aria-hidden="true"></svg>
     </div>
 
+    <!-- Part 4 embedding panel (top-right) -->
+    <div id="emb-panel" aria-label="Embedding controls">
+      <label>Embedding <select id="embedding" aria-label="Switch embedding"></select></label>
+      <label><input type="checkbox" id="compare" aria-label="Compare embeddings side by side"> Compare with</label>
+      <select id="compare-with" aria-label="Second embedding"></select>
+      <label>Colour by
+        <select id="colour-by" aria-label="Colour mode">
+          <option value="cluster">Cluster</option>
+          <option value="preservation">Neighbourhood preservation</option>
+          <option value="gene">Gene expression</option>
+        </select>
+      </label>
+    </div>
+
     <!-- Controls bar -->
     <div id="controls">
       <label>size <input id="sizeSlider" type="range" min="0.005" max="0.08" step="0.001" value="0.03" aria-label="Point size"></label>
-      <select id="embSelect" aria-label="Embedding">
-        <option value="pca">PCA (real ~2.6k)</option>
-        <option value="synth_100k">Synthetic 100k</option>
-        <option value="synth_500k">Synthetic 500k</option>
-      </select>
       <button id="variantBtn" aria-label="Toggle sphere/point view">show spheres</button>
-      <!-- R2: gene selector -->
+      <!-- Gene selector (shown when colour-by=gene) -->
       <input id="gene-input" type="text" placeholder="gene…" list="gene-list" aria-label="Search gene expression" autocomplete="off">
       <datalist id="gene-list"></datalist>
       <!-- R4: uncertainty slider -->

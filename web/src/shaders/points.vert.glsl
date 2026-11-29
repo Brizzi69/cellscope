@@ -1,6 +1,8 @@
 attribute float aCluster;
 attribute float aValue;         // gene expression 0-1 (0 when unused)
 attribute float aUncertainty;   // neighbourhood purity 0=certain 1=uncertain
+attribute vec3  aPosB;          // morph target positions
+attribute float aSelected;      // 0=normal 1=neighbour 2=hovered cell
 
 uniform float uWorldSize;
 uniform float uPxPerUnit;
@@ -10,6 +12,8 @@ uniform sampler2D uLUT;         // cividis colormap, 256x1 RGBA
 uniform int   uMode;            // 0=cluster colour, 1=gene expression
 uniform float uUncertaintyAmount;
 uniform int   uCVD;             // 0=normal, 1=deuteranopia simulation
+uniform float uMix;             // 0=position, 1=aPosB (morph)
+uniform float uDimOthers;       // 1=dim non-selected cells
 
 varying vec3 vColor;
 
@@ -23,7 +27,8 @@ vec3 deuteranopia(vec3 c) {
 }
 
 void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 p = mix(position, aPosB, uMix);
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uWorldSize * uPxPerUnit / -mv.z;
 
@@ -45,7 +50,10 @@ void main() {
   vColor = mix(vColor, vec3(grey), aUncertainty * uUncertaintyAmount);
 
   // CVD simulation (deuteranopia)
-  if (uCVD == 1) {
-    vColor = deuteranopia(vColor);
-  }
+  if (uCVD == 1) { vColor = deuteranopia(vColor); }
+
+  // Neighbourhood highlight (J4)
+  if (aSelected > 1.5)       { gl_PointSize *= 2.0; vColor = vec3(1.0); }
+  else if (aSelected > 0.5)  { gl_PointSize *= 1.5; vColor = mix(vColor, vec3(1.0), 0.5); }
+  else if (uDimOthers > 0.5) { vColor *= 0.3; }
 }

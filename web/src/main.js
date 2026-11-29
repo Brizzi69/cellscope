@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { projectByHand } from './experiments.js';
 import { loadManifest, loadF32, loadU8, loadJSON } from './data.js';
+import { loadNeighbours, markNeighbourhood } from './neighbours.js';
+import { stepMorph, isMorphing } from './morph.js';
+import { renderViews, updateAspect, isSplit } from './compare.js';
+import { initEmbeddingUI, refreshPreservationIfActive } from './ui-embeddings.js';
 import vertexShader from './shaders/points.vert.glsl?raw';
 import fragmentShader from './shaders/points.frag.glsl?raw';
 import pickVert from './shaders/pick.vert.glsl?raw';
@@ -23,8 +27,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  updateAspect();
   renderer.setSize(window.innerWidth, window.innerHeight);
   updatePointScale();
   if (pickTarget) {
@@ -45,10 +48,12 @@ const uniforms = {
   uPxPerUnit:         { value: 1.0 },
   uHighlight:         { value: -1.0 },
   uPalette:           { value: PALETTE },
-  uMode:              { value: 0 },        // 0=cluster colour, 1=gene expression
-  uLUT:               { value: null },     // cividis DataTexture (loaded async)
+  uMode:              { value: 0 },
+  uLUT:               { value: null },
   uUncertaintyAmount: { value: 0.0 },
-  uCVD:               { value: 0 },        // 0=normal, 1=deuteranopia sim
+  uCVD:               { value: 0 },
+  uMix:               { value: 0 },        // morph parameter
+  uDimOthers:         { value: 0 },        // dim non-selected cells
 };
 
 // ---- State ----
@@ -56,6 +61,8 @@ let points = null, material = null, manifest = null, clusterCodes = null, marker
 let genesIndex = null, annotationData = null, uncertaintyBuf = null;
 let currentGene = null, geneHi = 0;
 let variant = 'points', sphereMesh = null, hudInfo = '';
+// Click-selected cluster (separate from hover)
+let clickHighlight = -1;
 
 function updatePointScale() {
   const h = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
@@ -73,15 +80,27 @@ if (sizeSlider) sizeSlider.addEventListener('input', () => {
 // ---- Tooltip ----
 const tooltip = document.getElementById('tooltip');
 
+function cellTypeName(clusterCode) {
+  const label = manifest.obs.cluster.categories[clusterCode];
+  return (annotationData && annotationData[label]) || `Cluster ${label}`;
+}
+
 function describeCell(i) {
   const label = manifest.obs.cluster.categories[clusterCodes[i]];
   const ms = (markers.markers || markers)[label] || [];
   const top = ms.slice(0, 3).map(m => m.gene).join(', ') || '—';
-  return `cell ${i}<br>cluster ${label}<br>top genes: ${top}`;
+  const typeName = (annotationData && annotationData[label]) || `Cluster ${label}`;
+  return `cell ${i}<br>${typeName}<br>top genes: ${top}`;
 }
 
 function showTooltip(i, x, y) {
-  if (i < 0) { tooltip.style.display = 'none'; uniforms.uHighlight.value = -1; return; }
+  markNeighbourhood(i);
+  if (i < 0) {
+    tooltip.style.display = 'none';
+    // restore click-selected highlight (don't clear if user clicked a legend row)
+    uniforms.uHighlight.value = clickHighlight;
+    return;
+  }
   tooltip.innerHTML = describeCell(i);
   tooltip.style.left = x + 14 + 'px';
   tooltip.style.top  = y + 14 + 'px';
@@ -101,7 +120,11 @@ function setupPicking() {
   points.geometry.setAttribute('aIndex', new THREE.BufferAttribute(idx, 1));
 
   pickMaterial = new THREE.ShaderMaterial({
-    uniforms: { uWorldSize: uniforms.uWorldSize, uPxPerUnit: uniforms.uPxPerUnit },
+    uniforms: {
+      uWorldSize: uniforms.uWorldSize,
+      uPxPerUnit: uniforms.uPxPerUnit,
+      uMix:       uniforms.uMix,
+    },
     vertexShader: pickVert,
     fragmentShader: pickFrag,
   });
@@ -118,15 +141,22 @@ function setupPicking() {
 
 function pickGPU(clientX, clientY) {
   if (!pickTarget || !points) return -1;
+
+  const left = isSplit();
+  if (left && clientX > window.innerWidth / 2) return -1;
+
   const savedBg    = scene.background;
   const savedClear = renderer.getClearColor(new THREE.Color());
   const savedAlpha = renderer.getClearAlpha();
-
   const savedPointsVis = points.visible;
+
   if (sphereMesh) sphereMesh.visible = false;
   points.visible = true;
-
   points.material = pickMaterial;
+
+  // in split mode only render the left half
+  pickTarget.viewport.set(0, 0, left ? pickTarget.width / 2 : pickTarget.width, pickTarget.height);
+
   scene.background = null;
   renderer.setClearColor(0x000000, 1);
   renderer.setRenderTarget(pickTarget);
@@ -188,6 +218,8 @@ function setVariant(v) {
   variant = v;
   const btn = document.getElementById('variantBtn');
   if (v === 'spheres') {
+    // Always clear gene mode when switching to spheres (sphere variant doesn't support it)
+    if (uniforms.uMode.value === 1) clearGene();
     if (points) points.visible = false;
     setupSpheres();
     scene.add(ambLight, dirLight);
@@ -206,14 +238,22 @@ if (variantBtn) variantBtn.addEventListener('click', () => {
   setVariant(variant === 'points' ? 'spheres' : 'points');
 });
 
-// ---- Gene expression (R2) ----
+// ---- Gene expression ----
 async function selectGene(gene) {
   if (!points || !genesIndex) return;
   const meta = genesIndex[gene];
   if (!meta) return;
   currentGene = gene;
   geneHi = meta.hi;
+
   const raw = await loadU8('/data/' + meta.file);
+
+  // Guard: synthetic embeddings have different cell counts — skip gene application
+  if (raw.length !== points.geometry.attributes.aValue.array.length) {
+    console.warn('Gene data length mismatch; not in PCA embedding');
+    return;
+  }
+
   const aVal = new Float32Array(raw.length);
   for (let i = 0; i < raw.length; i++) aVal[i] = raw[i] / 255;
   points.geometry.attributes.aValue.array.set(aVal);
@@ -225,6 +265,8 @@ async function selectGene(gene) {
 function clearGene() {
   currentGene = null;
   uniforms.uMode.value = 0;
+  const colourBy = document.getElementById('colour-by');
+  if (colourBy && colourBy.value === 'gene') colourBy.value = 'cluster';
   updateGeneLegend();
 }
 
@@ -237,7 +279,6 @@ function updateGeneLegend() {
   const scaleEl = el.querySelector('#gene-scale');
   if (nameEl) nameEl.textContent = currentGene;
   if (scaleEl) scaleEl.textContent = `0 — ${geneHi.toFixed(2)} log-norm`;
-  // Draw cividis gradient on canvas
   const cbar = el.querySelector('#gene-cbar');
   if (cbar && uniforms.uLUT.value) {
     const ctx = cbar.getContext('2d');
@@ -253,7 +294,7 @@ function updateGeneLegend() {
 
 function setupGeneInput() {
   const input = document.getElementById('gene-input');
-  const dl = document.getElementById('gene-list');
+  const dl    = document.getElementById('gene-list');
   if (!input || !dl || !genesIndex) return;
   Object.keys(genesIndex).forEach(g => {
     const opt = document.createElement('option');
@@ -261,42 +302,66 @@ function setupGeneInput() {
     dl.appendChild(opt);
   });
   const applyGene = () => {
-    const raw = input.value.trim();
+    const raw   = input.value.trim();
     const match = Object.keys(genesIndex).find(k => k.toLowerCase() === raw.toLowerCase());
-    if (match) selectGene(match).catch(console.error);
-    else if (raw === '') clearGene();
+    if (match) {
+      selectGene(match).catch(console.error);
+    } else if (raw === '') {
+      clearGene();
+    } else {
+      // Show "not found" feedback
+      input.setCustomValidity(`Gene "${raw}" not found`);
+      input.reportValidity();
+      setTimeout(() => input.setCustomValidity(''), 2500);
+    }
   };
   input.addEventListener('change', applyGene);
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); applyGene(); }
     if (e.key === 'Escape') { clearGene(); input.value = ''; }
   });
+
+  // Colour-by selector: wire "gene" option to gene input visibility
+  const colourBy = document.getElementById('colour-by');
+  if (colourBy) {
+    const geneRow = input.closest('label') || input.parentElement;
+    colourBy.addEventListener('change', () => {
+      if (colourBy.value === 'gene') {
+        input.style.display = '';
+        input.focus();
+      } else {
+        input.style.display = 'none';
+        if (colourBy.value !== 'preservation') clearGene();
+      }
+    });
+    input.style.display = 'none'; // hidden until "gene" is selected
+  }
 }
 
-// ---- Uncertainty slider (R4) ----
+// ---- Uncertainty slider ----
 const uncSlider = document.getElementById('uncSlider');
 if (uncSlider) uncSlider.addEventListener('input', () => {
   uniforms.uUncertaintyAmount.value = parseFloat(uncSlider.value);
 });
 
-// ---- CVD toggle (R6) ----
+// ---- CVD toggle ----
 const cvdToggle = document.getElementById('cvdToggle');
 if (cvdToggle) cvdToggle.addEventListener('change', () => {
   uniforms.uCVD.value = cvdToggle.checked ? 1 : 0;
 });
 
-// ---- Cluster legend panel (R3) ----
+// ---- Cluster legend panel ----
 function updateLegendPanel() {
   const panel = document.getElementById('legend');
   if (!panel || !manifest) return;
-  const cats = manifest.obs.cluster.categories;
-  const ann = annotationData || {};
+  const cats  = manifest.obs.cluster.categories;
+  const ann   = annotationData || {};
   const sizes = manifest.cluster_sizes || {};
 
   panel.innerHTML = cats.map((cat, i) => {
     const p = PALETTE[i % 12];
     const r = Math.round(p.x * 255), g = Math.round(p.y * 255), b = Math.round(p.z * 255);
-    const name = ann[cat] || `Cluster ${cat}`;
+    const name  = ann[cat] || `Cluster ${cat}`;
     const count = sizes[cat] ? Number(sizes[cat]).toLocaleString() : '';
     return `<div class="legend-row" data-cluster="${i}" tabindex="0" role="button" aria-label="${name}: ${count} cells">
       <span class="legend-swatch" style="background:rgb(${r},${g},${b})"></span>
@@ -308,7 +373,8 @@ function updateLegendPanel() {
   panel.querySelectorAll('.legend-row').forEach(row => {
     const handler = () => {
       const ci = parseInt(row.dataset.cluster);
-      uniforms.uHighlight.value = uniforms.uHighlight.value === ci ? -1 : ci;
+      clickHighlight = (clickHighlight === ci) ? -1 : ci;
+      uniforms.uHighlight.value = clickHighlight;
     };
     row.addEventListener('click', handler);
     row.addEventListener('keydown', e => {
@@ -317,12 +383,12 @@ function updateLegendPanel() {
   });
 }
 
-// ---- 2D bar chart (R5) ----
+// ---- 2D bar chart ----
 function updateBarChart() {
   const svg = document.getElementById('chart-svg');
   if (!svg || !manifest) return;
-  const cats = manifest.obs.cluster.categories;
-  const ann = annotationData || {};
+  const cats  = manifest.obs.cluster.categories;
+  const ann   = annotationData || {};
   const sizes = manifest.cluster_sizes || {};
   const total = cats.reduce((s, c) => s + (sizes[c] || 0), 0);
   if (!total) return;
@@ -337,9 +403,9 @@ function updateBarChart() {
     const p = PALETTE[i % 12];
     const r = Math.round(p.x * 255), g = Math.round(p.y * 255), b = Math.round(p.z * 255);
     const count = sizes[cat] || 0;
-    const barW = Math.max(2, Math.round((count / total) * maxBar));
-    const y = PAD_TOP + i * (BAR_H + GAP);
-    const name = (ann[cat] || `C${cat}`).slice(0, 14);
+    const barW  = Math.max(2, Math.round((count / total) * maxBar));
+    const y     = PAD_TOP + i * (BAR_H + GAP);
+    const name  = (ann[cat] || `C${cat}`).slice(0, 14);
     content += `<g class="bar-row" data-cluster="${i}" tabindex="0" role="button" aria-label="${ann[cat] || cat}: ${count} cells">
       <rect x="0" y="${y}" width="${W}" height="${BAR_H + 1}" fill="transparent"/>
       <text x="${LABEL_W - 4}" y="${y + BAR_H - 2}" text-anchor="end" fill="#aaa" font-size="9" font-family="system-ui">${name}</text>
@@ -356,7 +422,8 @@ function updateBarChart() {
   svg.querySelectorAll('.bar-row').forEach(row => {
     const handler = () => {
       const ci = parseInt(row.dataset.cluster);
-      uniforms.uHighlight.value = uniforms.uHighlight.value === ci ? -1 : ci;
+      clickHighlight = (clickHighlight === ci) ? -1 : ci;
+      uniforms.uHighlight.value = clickHighlight;
     };
     row.addEventListener('click', handler);
     row.addEventListener('keydown', e => {
@@ -373,7 +440,6 @@ async function loadCells(embName = 'pca') {
   if (!manifest) manifest = await loadManifest();
   if (!markers)  markers  = await loadJSON('/data/' + manifest.markers);
 
-  // Supplementary data loaded once
   if (!genesIndex && manifest.genes) {
     genesIndex = await loadJSON('/data/' + manifest.genes).catch(() => null);
     if (genesIndex) setupGeneInput();
@@ -381,7 +447,7 @@ async function loadCells(embName = 'pca') {
   if (!annotationData && manifest.annotation) {
     annotationData = await loadJSON('/data/' + manifest.annotation).catch(() => null);
   }
-  if (!uncertaintyBuf && manifest.obs.uncertainty) {
+  if (!uncertaintyBuf && manifest.obs && manifest.obs.uncertainty) {
     uncertaintyBuf = await loadU8('/data/' + manifest.obs.uncertainty.file).catch(() => null);
   }
   if (!uniforms.uLUT.value && manifest.lut_cividis) {
@@ -393,72 +459,73 @@ async function loadCells(embName = 'pca') {
     }
   }
 
-  const emb = manifest.embeddings[embName];
-  const isSynth = !!emb.synthetic;
-  const nCells = emb.n_cells ?? manifest.n_cells;
+  const emb      = manifest.embeddings[embName];
+  const isSynth  = !!emb.synthetic;
+  const nCells   = emb.n_cells ?? manifest.n_cells;
   const clusterPath = isSynth ? emb.cluster_file : manifest.obs.cluster.file;
 
-  const positions  = await loadF32('/data/' + emb.file);
-  clusterCodes = await loadU8('/data/' + clusterPath);
+  const positions = await loadF32('/data/' + emb.file);
+  clusterCodes    = await loadU8('/data/' + clusterPath);
 
   if (positions.length !== nCells * 3) throw new Error('positions: size mismatch');
   if (clusterCodes.length !== nCells)  throw new Error('cluster codes: size mismatch');
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position',  new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aPosB',     new THREE.BufferAttribute(positions.slice(), 3)); // morph target starts equal
   geometry.setAttribute('aCluster',  new THREE.BufferAttribute(clusterCodes, 1));
 
-  // Gene expression — zeros until a gene is selected (synthetic has no gene data)
+  // Gene expression — zeros until a gene is selected
   const aValue = new Float32Array(nCells);
   geometry.setAttribute('aValue', new THREE.BufferAttribute(aValue, 1));
 
-  // Uncertainty — zeros for synthetic embeddings
+  // Uncertainty
   const aUncertainty = new Float32Array(nCells);
   if (!isSynth && uncertaintyBuf) {
     for (let i = 0; i < nCells; i++) aUncertainty[i] = uncertaintyBuf[i] / 255;
   }
   geometry.setAttribute('aUncertainty', new THREE.BufferAttribute(aUncertainty, 1));
 
+  // Neighbourhood selection (J4)
+  geometry.setAttribute('aSelected', new THREE.BufferAttribute(new Uint8Array(nCells), 1));
+
   material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, transparent: true });
-  points = new THREE.Points(geometry, material);
+  points   = new THREE.Points(geometry, material);
   scene.add(points);
 
-  window.cs.points = points;
-  window.cs.clusterCodes = clusterCodes;
-  window.cs.manifest = manifest;
+  Object.assign(window.cs, { points, material, uniforms, manifest, embedding: embName });
 
   geometry.computeBoundingSphere();
-  const r = geometry.boundingSphere.radius;
   const fovRad = camera.fov * Math.PI / 180;
-  camera.position.set(0, 0, (r / Math.sin(fovRad / 2)) * 1.2);
+  camera.position.set(0, 0, (geometry.boundingSphere.radius / Math.sin(fovRad / 2)) * 1.2);
   controls.update();
 
   const synthLabel = isSynth ? ' · SYNTHETIC' : '';
   hudInfo = `${nCells.toLocaleString()} cells · ${embName}${synthLabel} · ${manifest.obs.cluster.categories.length} clusters`;
 
-  // Reset gene mode on embedding switch
-  if (isSynth && uniforms.uMode.value === 1) {
-    currentGene = null;
-    uniforms.uMode.value = 0;
-    const inp = document.getElementById('gene-input');
-    if (inp) inp.value = '';
-    updateGeneLegend();
-  }
+  // Always clear gene mode on embedding switch
+  currentGene = null;
+  uniforms.uMode.value = 0;
+  const inp = document.getElementById('gene-input');
+  if (inp) inp.value = '';
+  updateGeneLegend();
 
   setupPicking();
   if (variant === 'spheres') setVariant('spheres');
   updateLegendPanel();
   updateBarChart();
+
+  // Refresh preservation scores if that colour mode is active
+  await refreshPreservationIfActive();
 }
 
-const embSelect = document.getElementById('embSelect');
-if (embSelect) embSelect.addEventListener('change', () => {
-  loadCells(embSelect.value).catch(err => { console.error(err); hud.textContent = String(err); });
-});
-
-loadCells('pca').catch(err => { console.error(err); });
+loadCells('pca')
+  .then(loadNeighbours)
+  .then(initEmbeddingUI)
+  .catch(err => { console.error(err); const hud = document.getElementById('hud'); if (hud) hud.textContent = String(err); });
 
 function update() {
+  stepMorph(performance.now());
   if (pickTarget && pointerClient) {
     const i = pickGPU(pointerClient.x, pointerClient.y);
     showTooltip(i, pointerClient.x, pointerClient.y);
@@ -468,18 +535,17 @@ function update() {
 
 // ---- HUD and render loop ----
 const hud = document.getElementById('hud');
-let frames = 0, last = performance.now(), prev = last;
+let frames = 0, last = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
   update();
-  prev = now;
   controls.update();
-  renderer.render(scene, camera);
+  renderViews();
   frames++;
   if (now - last > 500) {
     const fps = Math.round(frames * 1000 / (now - last));
-    const ri = renderer.info.render;
+    const ri  = renderer.info.render;
     hud.textContent = `${hudInfo} · ${ri.calls} calls · ${ri.points} pts · ${ri.triangles} tris · ${fps} FPS`;
     frames = 0; last = now;
   }
