@@ -40,4 +40,6 @@ function finish() {
   uniforms.uMix.value = 0;
   window.cs.embedding = morph.name;
   morph = null;
+  // notify listeners (e.g. refresh per-cell preservation scores)
+  window.cs.onEmbeddingChanged?.();
 }

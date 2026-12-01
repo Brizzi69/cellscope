@@ -494,6 +494,7 @@ async function loadCells(embName = 'pca') {
   scene.add(points);
 
   Object.assign(window.cs, { points, material, uniforms, manifest, embedding: embName });
+  window.cs.onEmbeddingChanged = () => refreshPreservationIfActive().catch(console.error);
 
   geometry.computeBoundingSphere();
   const fovRad = camera.fov * Math.PI / 180;
