@@ -32,9 +32,9 @@ export function initExplain() {
   const canvas = window.cs.renderer.domElement;
   let down = null;
   canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
-  canvas.addEventListener('click', (e) => {
+  canvas.addEventListener('click', async (e) => {
     if (e.shiftKey || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
-    const i = window.cs.pickGPU(e.clientX, e.clientY);
+    const i = await window.cs.pickGPU(e.clientX, e.clientY);
     if (i >= 0) explainCell(i);
   });
 }
