@@ -21,20 +21,35 @@ python run_pipeline.py
 
 This runs every preprocessing step in order and writes all output files to `web/public/data/`. It takes a few minutes the first time (UMAP + t-SNE). Re-running is safe — each script skips work that is already done unless you delete its output.
 
-### 3. Install web dependencies
+### 3. Start the analysis server (Part 5)
+
+Open a **second terminal**, activate the virtual environment, then start the FastAPI server from the `python/` folder:
+
+```bash
+cd cellscope/python
+python -m uvicorn api.main:app --reload --port 8000
+```
+
+Wait for `Application startup complete` — training the Random Forest takes a few seconds. Leave this terminal open (it shows all Python errors and auto-restarts when you edit a Python file).
+
+> **Why `python -m uvicorn` instead of just `uvicorn`?** This ensures the uvicorn from your virtual environment runs, with scanpy and shapiq installed there. A plain `uvicorn` command might find a system-level install and fail with `ModuleNotFoundError`.
+
+### 4. Install web dependencies
 
 ```bash
 cd ../web
 npm install
 ```
 
-### 4. Start the dev server
+### 5. Start the web dev server
 
 ```bash
 npm run dev
 ```
 
 Then open **http://localhost:5173** in your browser.
+
+> The `vite.config.js` proxies `/api` and `/ws` to `http://localhost:8000`, so the browser talks to both servers through one URL.
 
 ---
 
@@ -52,6 +67,10 @@ Then open **http://localhost:5173** in your browser.
 | **Cluster legend** (right side) | Click any row to highlight that cluster everywhere. |
 | **Bar chart** (bottom-right) | Shows cell counts per cluster. Click a bar to highlight. |
 | **Hover** | Hovering a cell shows its cell type and top marker genes. Its PCA neighbours light up. |
+| **Shift + drag** (lasso) | Draw a polygon to select cells. The left panel shows the differentially expressed genes for the selection vs. all others. Click a gene row to colour by it. |
+| **Shift+Ctrl drag** | Add cells to the current selection. |
+| **Shift+Alt drag** | Remove cells from the selection. |
+| **XAI panel** (bottom-right, requires server) | Choose a cluster, click *Explain all cells* to colour the cloud by each gene's Shapley contribution. Click any cell to see its per-gene main effects and pairwise interactions in a network plot. |
 
 ---
 
@@ -75,23 +94,28 @@ Vite will try the next available port and print it. Just open the URL it shows.
 
 ```
 cellscope/
-├── python/              # Data pipeline scripts (run in order via run_pipeline.py)
-│   ├── 00_download.py   # Download raw data
-│   ├── ...
-│   ├── 09_export_genes.py
-│   └── 10_export_embeddings.py   # t-SNE + UMAP + quality metrics
+├── python/
+│   ├── api/
+│   │   ├── main.py      # FastAPI server: WebSocket protocol, gene endpoint, DE analysis, SHAP handlers
+│   │   └── explain.py   # CellModel: Random Forest + shapiq TreeExplainer
+│   ├── 00_download.py – 10_export_embeddings.py  # pipeline scripts
+│   └── run_pipeline.py
 ├── web/
+│   ├── vite.config.js   # Proxies /api and /ws to localhost:8000
 │   ├── public/data/     # Generated binary data files (not in git)
 │   └── src/
-│       ├── main.js      # Entry point: Three.js scene, picking, event wiring
-│       ├── embeddings.js # Load and switch embeddings
-│       ├── morph.js     # Animated transition between embeddings
-│       ├── neighbours.js # kNN neighbourhood highlight on hover
-│       ├── compare.js   # Side-by-side split viewport
-│       └── ui-embeddings.js  # Embedding panel UI
+│       ├── main.js      # Entry point: scene, picking, initPart5
+│       ├── socket.js    # WebSocket client with reconnect and request/cancel
+│       ├── api.js       # fetchGene (plain HTTP)
+│       ├── selection.js # Lasso selection state (aSelected attribute)
+│       ├── lasso.js     # Canvas overlay, polygon projection, inside test
+│       ├── panel.js     # DE comparison panel (live updates on selection change)
+│       ├── explain.js   # XAI panel: SHAP colouring, network plot
+│       ├── embeddings.js / morph.js / compare.js / neighbours.js / ui-embeddings.js
+│       └── shaders/
 └── docs/
-    ├── lab-notes.md     # Design rationale (T1–T9)
-    └── decisions.md     # Architecture decisions (D1–D9+)
+    ├── lab-notes.md
+    └── decisions.md     # D1–D15
 ```
 
 ---

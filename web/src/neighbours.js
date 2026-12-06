@@ -1,4 +1,5 @@
 import { loadU32 } from './data.js';
+import { hasSelection } from './selection.js';
 
 let knn = null, K = 0;
 
@@ -10,6 +11,7 @@ export async function loadNeighbours() {
 }
 
 export function markNeighbourhood(i) {
+  if (hasSelection()) return;  // keep lasso selection visible while hovering
   const { points, uniforms } = window.cs;
   const sel = points.geometry.attributes.aSelected;
   if (!sel) return;

@@ -10,3 +10,4 @@ matplotlib
 scikit-image
 fastapi
 uvicorn[standard]
+shapiq

@@ -77,6 +77,77 @@
 
 ---
 
+## D9 — Embedding alignment (Part 4)
+
+**Choice:** Procrustes rotation to PCA reference frame.  
+**Why:** Without alignment, switching embeddings causes the whole cloud to flip or rotate, making it hard to judge which cells moved. Procrustes finds the best rotation/reflection that maps each embedding to PCA, so the camera stays in a useful position and the morph animation shows real structural change rather than bulk rotation. Only rotation and reflection are allowed (no scaling), so relative distances within each embedding are preserved.
+
+---
+
+## D10 — Part 4 parameter study
+
+**Choices:**
+- t-SNE: single run, `perplexity=30` (the textbook default)
+- UMAP: `n_neighbors ∈ {5, 15, 50}` (local vs global structure trade-off) + `n_neighbors=15` with `random_state=1` (stability check)
+
+**Why:** The lab asks for ≥3 non-linear embeddings and ≥2 parameter values for one algorithm. Five UMAP variants cover both. Perplexity=30 for t-SNE is widely recommended and produces readable clusters on this dataset. Using `n_neighbors` as the varying parameter shows how UMAP trades local detail (small k) for global topology (large k) — a natural teaching point.
+
+---
+
+## D11 — Live server transport (Part 5, R1)
+
+**Options considered:**
+- (a) Server-Sent Events (SSE) — server-to-client only, simple
+- (b) WebSocket — bidirectional ← chosen
+- (c) Long-polling
+
+**Choice:** Option (b), WebSocket.  
+**Why:** The lab specification requires bidirectional messaging (the browser sends requests, the server streams partial results, and the browser can cancel). SSE is unidirectional. WebSocket is the simplest full-duplex option that works inside the same Vite dev-server proxy. The PDF's starter code already implements this protocol.
+
+---
+
+## D12 — Selection analysis test (Part 5, R2)
+
+**Options considered:**
+- (a) t-test on log-normalised expression
+- (b) Wilcoxon rank-sum test ← chosen
+- (c) Likelihood ratio test (edgeR/DESeq2 style)
+
+**Choice:** Option (b), Wilcoxon (via scanpy's `rank_genes_groups`).  
+**Why:** The lab PDF specifies it, and it was already used for cluster markers in Part 2 — no new dependency. The UI explicitly warns the user that p-values overstate the evidence when the selection was drawn on the data: "read them as a ranking, not as proof." This satisfies R2's requirement to explain what the statistic does and does not mean.
+
+---
+
+## D13 — Classification model (Part 5, R3)
+
+**Options considered:**
+- (a) Logistic regression (sklearn)
+- (b) Random Forest ← chosen
+- (c) Neural network (MLP)
+
+**Choice:** Option (b), Random Forest.  
+**Why:** The lab PDF specifies it, and it is the simplest model that shapiq can explain efficiently with its `TreeExplainer`. Logistic regression lacks interactions; a neural network would require a slower model-agnostic explainer. The gene panel (top-4 markers per cluster from Part 2) is small enough that the forest trains in a few seconds at startup.
+
+---
+
+## D14 — SHAP explainer (Part 5, R4)
+
+**Options considered:**
+- (a) Kernel SHAP (model-agnostic, slow)
+- (b) shapiq TreeExplainer with SV (order 1) for all cells + k-SII (order 2) for single cell ← chosen
+
+**Choice:** Option (b).  
+**Why:** TreeExplainer is exact for Random Forest and runs in ~1.5 ms per cell for Shapley values, making it feasible to colour all 2638 cells within a few seconds. Order-2 k-SII interactions are only computed on demand for one cell (the one the user clicks), because all pairs is O(genes²) and slower. This matches the lab's design exactly: 3D colouring for all cells (R4a), 2D network plot for one cell (R4b).
+
+---
+
+## D15 — SHAP colour map (Part 5, R4)
+
+**Choice:** Diverging purple–grey–orange (`NEG=[94,60,153]`, `MID=[85,85,85]`, `POS=[230,97,1]`).  
+**Why:** Shapley values are signed (negative = pushes away from cluster, positive = pushes towards it). A diverging map encodes both direction and magnitude. Grey midpoint is neutral on the dark background. The colours are distinguishable under deuteranopia (orange and purple differ in luminance).
+
+---
+
 ## D8 — Accessibility
 
 Three measures implemented:

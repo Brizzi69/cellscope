@@ -6,6 +6,11 @@ import { loadNeighbours, markNeighbourhood } from './neighbours.js';
 import { stepMorph, isMorphing } from './morph.js';
 import { renderViews, updateAspect, isSplit } from './compare.js';
 import { initEmbeddingUI, refreshPreservationIfActive } from './ui-embeddings.js';
+import { initLasso } from './lasso.js';
+import { setSelection } from './selection.js';
+import { connect } from './socket.js';
+import { initPanel } from './panel.js';
+import { initExplain } from './explain.js';
 import vertexShader from './shaders/points.vert.glsl?raw';
 import fragmentShader from './shaders/points.frag.glsl?raw';
 import pickVert from './shaders/pick.vert.glsl?raw';
@@ -54,6 +59,7 @@ const uniforms = {
   uCVD:               { value: 0 },
   uMix:               { value: 0 },        // morph parameter
   uDimOthers:         { value: 0 },        // dim non-selected cells
+  uUseOverride:       { value: 0 },        // 1 = use aOverride (SHAP colours)
 };
 
 // ---- State ----
@@ -178,6 +184,8 @@ function pickGPU(clientX, clientY) {
   return id - 1;
 }
 
+window.cs.pickGPU = pickGPU;
+
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (!points) return;
   pointerClient = { x: e.clientX, y: e.clientY };
@@ -258,6 +266,20 @@ async function selectGene(gene) {
   for (let i = 0; i < raw.length; i++) aVal[i] = raw[i] / 255;
   points.geometry.attributes.aValue.array.set(aVal);
   points.geometry.attributes.aValue.needsUpdate = true;
+  uniforms.uMode.value = 1;
+  updateGeneLegend();
+}
+
+function applyGeneData(symbol, data) {
+  if (!points) return;
+  const raw = data.values;
+  if (raw.length !== points.geometry.attributes.aValue.array.length) return;
+  const aVal = new Float32Array(raw.length);
+  for (let i = 0; i < raw.length; i++) aVal[i] = raw[i] / 255;
+  points.geometry.attributes.aValue.array.set(aVal);
+  points.geometry.attributes.aValue.needsUpdate = true;
+  currentGene = symbol;
+  geneHi = data.max;
   uniforms.uMode.value = 1;
   updateGeneLegend();
 }
@@ -489,6 +511,9 @@ async function loadCells(embName = 'pca') {
   // Neighbourhood selection (J4)
   geometry.setAttribute('aSelected', new THREE.BufferAttribute(new Uint8Array(nCells), 1));
 
+  // SHAP colour override (Part 5)
+  geometry.setAttribute('aOverride', new THREE.BufferAttribute(new Uint8Array(nCells * 3), 3, true));
+
   material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, transparent: true });
   points   = new THREE.Points(geometry, material);
   scene.add(points);
@@ -520,9 +545,17 @@ async function loadCells(embName = 'pca') {
   await refreshPreservationIfActive();
 }
 
+async function initPart5() {
+  initLasso((indices, mode) => setSelection(indices, mode));
+  initPanel((symbol, data) => applyGeneData(symbol, data));
+  initExplain();
+  connect();  // keep this as the last line: open the connection
+}
+
 loadCells('pca')
   .then(loadNeighbours)
   .then(initEmbeddingUI)
+  .then(initPart5)
   .catch(err => { console.error(err); const hud = document.getElementById('hud'); if (hud) hud.textContent = String(err); });
 
 function update() {

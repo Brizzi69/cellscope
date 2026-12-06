@@ -8,6 +8,7 @@
   </head>
   <body>
     <div id="app"></div>
+    <canvas id="lasso"></canvas>
     <div id="hud" role="status" aria-live="polite"></div>
     <div id="tooltip" role="tooltip"></div>
 
@@ -38,6 +39,29 @@
           <option value="gene">Gene expression</option>
         </select>
       </label>
+    </div>
+
+    <!-- Part 5: lasso selection comparison panel -->
+    <div id="panel">
+      <p id="de-status">Shift + drag to select cells</p>
+      <button id="de-clear">Clear selection</button>
+      <p>The genes below differ between the cells you selected and the
+         rest. You chose the selection by looking at the data, so the p-values
+         overstate the evidence: read them as a ranking, not as proof.</p>
+      <table id="de-table"></table>
+    </div>
+
+    <!-- Part 5: XAI / SHAP panel -->
+    <div id="xai">
+      <p id="xai-status">Connecting to the analysis server…</p>
+      <label>Explain <select id="xai-cluster"></select></label>
+      <button id="xai-run">Explain all cells</button>
+      <button id="xai-off">Normal colours</button>
+      <progress id="xai-progress" max="1" value="0"></progress>
+      <label>Contribution of <select id="xai-gene"></select></label>
+      <canvas id="xai-legend" width="300" height="28"></canvas>
+      <p id="xai-cell">Click a cell to explain the model's prediction for it.</p>
+      <canvas id="xai-net" width="320" height="280"></canvas>
     </div>
 
     <!-- Controls bar -->

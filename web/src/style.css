@@ -72,6 +72,32 @@ canvas { display: block; }
 #controls button:hover { background: rgba(60,55,58,0.9); }
 #controls button:focus-visible, #controls select:focus-visible { outline: 2px solid #aaa; }
 
+/* Part 5: lasso overlay */
+#lasso { position: fixed; inset: 0; pointer-events: none; }
+
+/* Part 5: DE comparison panel */
+#panel {
+  position: fixed; left: 12px; bottom: 12px; width: 360px; max-height: 45vh; overflow: auto; padding: 8px;
+  background: rgba(20,22,26,0.9); color: #ddd; font: 12px/1.4 system-ui, sans-serif;
+}
+#panel table { border-collapse: collapse; width: 100%; }
+#panel td, #panel th { padding: 2px 4px; text-align: right; }
+#panel tbody tr { cursor: pointer; }
+#panel tbody tr:hover, #panel tbody tr:focus { background: #333; }
+
+/* Part 5: XAI panel */
+#xai {
+  position: fixed; right: 12px; bottom: 12px; width: 330px; max-height: 70vh; overflow: auto; padding: 8px;
+  display: flex; flex-direction: column; gap: 4px;
+  background: rgba(20,22,26,0.9); color: #ddd; font: 12px/1.4 system-ui, sans-serif;
+}
+#xai progress { width: 100%; }
+#xai select, #xai button {
+  background: rgba(28,22,26,0.85); color: #ccc; border: 1px solid #555;
+  border-radius: 4px; padding: 3px 6px; font: 12px system-ui, sans-serif; cursor: pointer;
+}
+#xai button:hover { background: rgba(60,55,58,0.9); }
+
 /* Tooltip */
 #tooltip {
   position: fixed; pointer-events: none; display: none; padding: 6px 8px;

@@ -3,6 +3,8 @@ attribute float aValue;         // gene expression 0-1 (0 when unused)
 attribute float aUncertainty;   // neighbourhood purity 0=certain 1=uncertain
 attribute vec3  aPosB;          // morph target positions
 attribute float aSelected;      // 0=normal 1=neighbour 2=hovered cell
+attribute vec3  aOverride;      // a colour per cell computed in JavaScript
+uniform float uUseOverride;     // 1 = use aOverride instead of the normal colours
 
 uniform float uWorldSize;
 uniform float uPxPerUnit;
@@ -51,6 +53,9 @@ void main() {
 
   // CVD simulation (deuteranopia)
   if (uCVD == 1) { vColor = deuteranopia(vColor); }
+
+  // JavaScript-computed override colour (SHAP values, etc.)
+  vColor = mix(vColor, aOverride, uUseOverride);
 
   // Neighbourhood highlight (J4)
   if (aSelected > 1.5)       { gl_PointSize *= 2.0; vColor = vec3(1.0); }
