@@ -159,3 +159,62 @@ Three measures implemented:
 | 3 | Text contrast: #ddd on #101114 ≈ 7.6:1 ratio, #aaa on #101114 ≈ 5.0:1 | WCAG 1.4.3 Contrast Minimum (AA requires 4.5:1) |
 
 **CVD toggle implementation note:** The deuteranopia simulation matrix (Viénot et al. 1999) is applied per-vertex in the GLSL shader so it works across both cluster and gene expression modes without any post-processing pass.
+
+---
+
+## Part 6 — Immersive CellScope (WebXR)
+
+---
+
+## D16 — Placement and scale (R2)
+
+**Options considered:**
+- (a) Tabletop model: scale 0.4 (≈ 0.8 m wide), positioned at (0, 1.1, −0.8) ← chosen
+- (b) Room-scale: 1:1 world units, user walks through the cloud
+- (c) Head-locked HUD: cloud follows the headset
+
+**Choice:** Option (a), tabletop.  
+**Why:** Easiest to implement (just set dataGroup.scale and dataGroup.position on sessionstart) and easiest to use — the whole dataset is visible at once, the user can walk around it without locomotion, and it works seated. Room-scale requires a large clear space and makes distant clusters hard to pick. Head-locked breaks spatial memory.
+
+---
+
+## D17 — Info panel reference frame (R3)
+
+**Options considered:**
+- (a) Hand-locked: panel is a child of the left controller ← chosen
+- (b) Object-locked: panel floats above the selected cell
+- (c) World-locked: panel is parked at a fixed world position
+
+**Choice:** Option (a), hand-locked.  
+**Why:** Easiest option — it is already in the starter code with two lines (`controllers[1].add(panel.mesh)` + position/rotation). It is always visible regardless of where the user is looking, and the user controls when to look at it by turning their wrist.
+
+---
+
+## D18 — Navigation and comfort (R4 — Interaction layer)
+
+**Options considered:**
+- (a) No artificial locomotion; user moves data via world-in-hand (squeeze) ← chosen
+- (b) Thumbstick translation (smooth locomotion)
+- (c) Teleportation
+
+**Choice:** Option (a).  
+**Why:** Safest comfort option — zero vection, so no motion sickness risk. The world-in-hand metaphor (squeezing a controller to drag the whole cloud) is already in the starter code and requires no extra implementation. The user can also physically step around the tabletop model.
+
+---
+
+## D19 — Selection method (R3)
+
+**Options considered:**
+- (a) Controller ray + trigger ← chosen
+- (b) Proximity grab (closest cell to controller tip)
+- (c) Gaze dwell (look at a cell for N ms)
+
+**Choice:** Option (a), ray + trigger.  
+**Why:** Standard VR interaction pattern, works with any controller type (3-DoF or 6-DoF), and the full implementation is provided in the starter code. The raycaster threshold is set to half the visible point radius in world space, so it scales correctly with the tabletop's group scale.
+
+---
+
+## D20 — Point size formula (R2 — Perceptual layer)
+
+**Choice:** Replaced `uWorldSize * uPxPerUnit / -mv.z` with `uWorldSize * length(modelViewMatrix[0].xyz) * projectionMatrix[1][1] * 0.5 * uViewportHeight / -mv.z`.  
+**Why:** The old formula used a pre-computed `uPxPerUnit` valid only for the full canvas height and the desktop camera FOV. In stereo XR, each eye has its own projection matrix and its own viewport height (roughly half the framebuffer). The new formula derives the pixels-per-world-unit directly from the GPU's current projection matrix and the actual viewport height provided by `renderer.getCurrentViewport()` via the `onBeforeRender` callback — so point sizes are correct for every eye, every frame, regardless of scale.

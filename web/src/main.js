@@ -11,6 +11,7 @@ import { setSelection } from './selection.js';
 import { connect } from './socket.js';
 import { initPanel } from './panel.js';
 import { initExplain } from './explain.js';
+import { initXR } from './xr.js';
 import vertexShader from './shaders/points.vert.glsl?raw';
 import fragmentShader from './shaders/points.frag.glsl?raw';
 import pickVert from './shaders/pick.vert.glsl?raw';
@@ -43,6 +44,10 @@ window.addEventListener('resize', () => {
 
 window.cs = { THREE, renderer, scene, camera, controls, projectByHand };
 
+const dataGroup = new THREE.Group();
+scene.add(dataGroup);
+window.cs.dataGroup = dataGroup;
+
 // ---- CONTENT START ----
 const hex = (h) => new THREE.Vector3(((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255);
 const PALETTE = [0x4e79a7, 0xf28e2b, 0xe15759, 0x76b7b2, 0x59a14f, 0xedc948,
@@ -60,7 +65,11 @@ const uniforms = {
   uMix:               { value: 0 },        // morph parameter
   uDimOthers:         { value: 0 },        // dim non-selected cells
   uUseOverride:       { value: 0 },        // 1 = use aOverride (SHAP colours)
+  uViewportHeight:    { value: 1 },
 };
+
+const viewport = new THREE.Vector4();
+function setViewportHeight(r) { r.getCurrentViewport(viewport); uniforms.uViewportHeight.value = viewport.w; }
 
 // ---- State ----
 let points = null, material = null, manifest = null, clusterCodes = null, markers = null;
@@ -127,9 +136,10 @@ function setupPicking() {
 
   pickMaterial = new THREE.ShaderMaterial({
     uniforms: {
-      uWorldSize: uniforms.uWorldSize,
-      uPxPerUnit: uniforms.uPxPerUnit,
-      uMix:       uniforms.uMix,
+      uWorldSize:      uniforms.uWorldSize,
+      uPxPerUnit:      uniforms.uPxPerUnit,
+      uMix:            uniforms.uMix,
+      uViewportHeight: uniforms.uViewportHeight,
     },
     vertexShader: pickVert,
     fragmentShader: pickFrag,
@@ -201,7 +211,7 @@ const dirLight = new THREE.DirectionalLight(0xffffff, 2.5);
 dirLight.position.set(1, 1, 1);
 
 function setupSpheres() {
-  if (sphereMesh) { sphereMesh.geometry.dispose(); scene.remove(sphereMesh); sphereMesh = null; }
+  if (sphereMesh) { sphereMesh.geometry.dispose(); dataGroup.remove(sphereMesh); sphereMesh = null; }
   const N = clusterCodes.length;
   const pos = points.geometry.attributes.position.array;
   const radius = uniforms.uWorldSize.value / 2;
@@ -219,7 +229,7 @@ function setupSpheres() {
   }
   sphereMesh.instanceMatrix.needsUpdate = true;
   if (sphereMesh.instanceColor) sphereMesh.instanceColor.needsUpdate = true;
-  scene.add(sphereMesh);
+  dataGroup.add(sphereMesh);
 }
 
 function setVariant(v) {
@@ -234,7 +244,7 @@ function setVariant(v) {
     if (btn) btn.textContent = 'show points';
   } else {
     if (points) points.visible = true;
-    if (sphereMesh) { scene.remove(sphereMesh); sphereMesh.geometry.dispose(); sphereMesh = null; }
+    if (sphereMesh) { dataGroup.remove(sphereMesh); sphereMesh.geometry.dispose(); sphereMesh = null; }
     scene.remove(ambLight, dirLight);
     if (btn) btn.textContent = 'show spheres';
   }
@@ -456,8 +466,8 @@ function updateBarChart() {
 
 // ---- Data loading ----
 async function loadCells(embName = 'pca') {
-  if (points) { scene.remove(points); points.geometry.dispose(); points = null; }
-  if (sphereMesh) { scene.remove(sphereMesh); sphereMesh.geometry.dispose(); sphereMesh = null; }
+  if (points) { dataGroup.remove(points); points.geometry.dispose(); points = null; }
+  if (sphereMesh) { dataGroup.remove(sphereMesh); sphereMesh.geometry.dispose(); sphereMesh = null; }
 
   if (!manifest) manifest = await loadManifest();
   if (!markers)  markers  = await loadJSON('/data/' + manifest.markers);
@@ -516,7 +526,8 @@ async function loadCells(embName = 'pca') {
 
   material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, transparent: true });
   points   = new THREE.Points(geometry, material);
-  scene.add(points);
+  dataGroup.add(points);
+  points.onBeforeRender = setViewportHeight;
 
   Object.assign(window.cs, { points, material, uniforms, manifest, embedding: embName });
   window.cs.onEmbeddingChanged = () => refreshPreservationIfActive().catch(console.error);
@@ -549,6 +560,10 @@ async function initPart5() {
   initLasso((indices, mode) => setSelection(indices, mode));
   initPanel((symbol, data) => applyGeneData(symbol, data));
   initExplain();
+  window.cs.xr = initXR({
+    describe: (i) => describeCell(i).split('<br>'),
+    onCell:   (i) => markNeighbourhood(i),
+  });
   connect();  // keep this as the last line: open the connection
 }
 
@@ -572,9 +587,8 @@ const hud = document.getElementById('hud');
 let frames = 0, last = performance.now();
 
 function animate(now) {
-  requestAnimationFrame(animate);
   update();
-  controls.update();
+  if (!renderer.xr.isPresenting) controls.update();
   renderViews();
   frames++;
   if (now - last > 500) {
@@ -584,4 +598,4 @@ function animate(now) {
     frames = 0; last = now;
   }
 }
-requestAnimationFrame(animate);
+renderer.setAnimationLoop(animate);

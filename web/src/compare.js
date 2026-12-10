@@ -14,6 +14,7 @@ export async function showCompare(name) {
   geo.setAttribute('aPosB',    pos); // right view never morphs
   if (pointsB) pointsB.geometry.dispose();
   pointsB = new THREE.Points(geo, material);
+  pointsB.onBeforeRender = window.cs.points.onBeforeRender;
   sceneB = new THREE.Scene();
   sceneB.background = scene.background;
   sceneB.add(pointsB);
@@ -32,7 +33,7 @@ export function updateAspect() {
 
 export function renderViews() {
   const { renderer, scene, camera } = window.cs;
-  if (!split) { renderer.render(scene, camera); return; }
+  if (!split || renderer.xr.isPresenting) { renderer.render(scene, camera); return; }
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setScissorTest(true);
   renderer.setViewport(0,     0, w / 2, h); renderer.setScissor(0,     0, w / 2, h); renderer.render(scene,  camera);

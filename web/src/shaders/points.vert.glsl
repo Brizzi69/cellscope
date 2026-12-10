@@ -8,6 +8,7 @@ uniform float uUseOverride;     // 1 = use aOverride instead of the normal colou
 
 uniform float uWorldSize;
 uniform float uPxPerUnit;
+uniform float uViewportHeight;
 uniform float uHighlight;
 uniform vec3  uPalette[12];
 uniform sampler2D uLUT;         // cividis colormap, 256x1 RGBA
@@ -32,7 +33,8 @@ void main() {
   vec3 p = mix(position, aPosB, uMix);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = uWorldSize * uPxPerUnit / -mv.z;
+  gl_PointSize = uWorldSize * length(modelViewMatrix[0].xyz)
+               * projectionMatrix[1][1] * 0.5 * uViewportHeight / -mv.z;
 
   if (uMode == 1) {
     vColor = texture2D(uLUT, vec2(aValue, 0.5)).rgb;
